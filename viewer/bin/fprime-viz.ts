@@ -480,7 +480,16 @@ function updateSubmodules(log: string, wt: string, main: string | undefined): st
 function cmakeSetting(buildDir: string, name: string): string | undefined {
   const file = join(buildDir, 'CMakeCache.txt');
   if (!existsSync(file)) return undefined;
-  return new RegExp(`^${name}:[A-Z]+=(.+)$`, 'm').exec(readFileSync(file, 'utf8'))?.[1].trim();
+  // Lines are NAME:TYPE=value
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line.startsWith(`${name}:`)) continue;
+    const eq = line.indexOf('=');
+    const type = line.slice(name.length + 1, eq);
+    if (eq < 0 || !/^[A-Z]+$/.test(type)) continue;
+    const value = line.slice(eq + 1).trim();
+    if (value) return value;
+  }
+  return undefined;
 }
 
 /**

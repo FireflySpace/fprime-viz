@@ -68,9 +68,28 @@ export interface Sidecar {
   layers?: { hidden?: string[]; shown?: string[] };
 }
 
-function globToRegExp(glob: string): RegExp {
-  const body = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
-  return new RegExp(`^${body}$`);
+/**
+ * Whether `text` matches `glob` as a whole, where `*` is any run of characters and `?`
+ * is one character. Groups files come from uploaded version files too, so this does not
+ * build a regular expression: a glob such as `*a*a*a*a*a*a*a*a*b` makes a backtracking
+ * regex take exponential time. This walks both strings once, going back only to the
+ * last `*`, so it takes at most glob length × text length steps.
+ */
+export function globMatch(glob: string, text: string): boolean {
+  let g = 0, t = 0, star = -1, resume = 0;
+  while (t < text.length) {
+    if (g < glob.length && (glob[g] === '?' || (glob[g] !== '*' && glob[g] === text[t]))) {
+      g++; t++;
+    } else if (g < glob.length && glob[g] === '*') {
+      star = g++; resume = t;
+    } else if (star >= 0) {
+      g = star + 1; t = ++resume;
+    } else {
+      return false;
+    }
+  }
+  while (g < glob.length && glob[g] === '*') g++;
+  return g === glob.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -144,13 +163,13 @@ export function buildGroups(u: Unified, sidecar?: Sidecar): GroupTree {
   const matches = (i: UInstance, m: Matcher | string): boolean => {
     const matcher: Matcher = typeof m === 'string' ? { instance: m } : m;
     if (matcher.instance !== undefined) {
-      const re = globToRegExp(matcher.instance);
-      if (!re.test(i.name) && !re.test(i.short)) return false;
+      const glob = matcher.instance;
+      if (!globMatch(glob, i.name) && !globMatch(glob, i.short)) return false;
     }
-    if (matcher.component !== undefined && !globToRegExp(matcher.component).test(i.component)) return false;
+    if (matcher.component !== undefined && !globMatch(matcher.component, i.component)) return false;
     if (matcher.connectedTo !== undefined) {
-      const re = globToRegExp(matcher.connectedTo);
-      const hit = (neighbours.get(i.name) ?? []).some(n => re.test(n) || re.test(instances.get(n)!.short));
+      const glob = matcher.connectedTo;
+      const hit = (neighbours.get(i.name) ?? []).some(n => globMatch(glob, n) || globMatch(glob, instances.get(n)!.short));
       if (!hit) return false;
     }
     return matcher.instance !== undefined || matcher.component !== undefined || matcher.connectedTo !== undefined;

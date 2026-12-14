@@ -1,6 +1,6 @@
 {
   "name": "fprime-viz",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "Topology viewer for F Prime with logical zoom and a comparison view",
   "private": true,
   "type": "module",
