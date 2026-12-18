@@ -36,7 +36,9 @@ git -C ~/fprime-viz checkout release
 If it says the `code` command was not found: in VS Code open *Extensions › … › Install
 from VSIX…* and choose `~/fprime-viz/fprime-viz.vsix`.
 
-**4. Install Java** (23 or newer; it runs JPL's FPP compiler). No administrator rights
+**4. Install Java: usually not needed.** On Linux x86-64 (which includes WSL) and on
+Macs with Apple silicon the release runs JPL's FPP compiler as a native program, so
+skip this step. On any other machine it needs Java 23 or newer. No administrator rights
 needed, and the tool finds it in `~/.local/jdk` by itself:
 
 ```sh
@@ -76,8 +78,8 @@ It comes as a tarball, or straight from git (below):
 
 | Needs | Version | Why |
 |---|---|---|
-| Java | 23 or newer | Runs JPL's FPP compiler, which reads the FPP files |
 | Node.js | 18 or newer | Runs the command-line tool and serves the viewer |
+| Java | 23 or newer, on some machines only | Runs JPL's FPP compiler, which reads the FPP files. Not needed on Linux x86-64 (WSL included) or on Macs with Apple silicon: the release has a native build of the compiler for those |
 | A browser | any current one | Shows the viewer; it is served from your own machine only |
 
 ```sh
@@ -87,10 +89,13 @@ fprime-viz-<version>-fpp<fpp version>/bin/fprime-viz view path/to/MyProject/MyDe
 
 The release name carries the FPP version it was built for (`fpp4.0.0a2`). It should match
 the `fprime-fpp` line in the `requirements.txt` of the F Prime version your project
-uses; the tool warns if it does not. On Ubuntu and WSL the packaged Java and Node are
-often too old: a JDK from [Adoptium](https://adoptium.net) unpacked anywhere, with
-`FPP_JAVA_HOME` pointing at it, and Node from [nodejs.org](https://nodejs.org) or `nvm`
-both work without administrator rights.
+uses; the tool warns if it does not. On Ubuntu and WSL the packaged Node is often too
+old: Node from [nodejs.org](https://nodejs.org) or `nvm` works without administrator
+rights. Where Java is needed, a JDK from [Adoptium](https://adoptium.net) unpacked
+anywhere, with `FPP_JAVA_HOME` pointing at it, does too.
+
+The native compiler needs glibc 2.35 or newer on Linux (Ubuntu 22.04 and later). To run
+the Java one regardless, set `FPP_TO_MODEL_JVM=1`.
 
 **Straight from git.** The `release` branch of this repository holds the same package,
 so a clone of that branch runs as it is, and `git pull` updates it:
@@ -494,6 +499,7 @@ The spacecraft boots in SAFE, moves to DETUMBLE after 5 s and NOMINAL after 20 s
 | `testbed/make-next.py`, `testbed/make-heron-next.py` | Build `kestrel-next` and `heron-next`, modified copies for exercising the comparison view |
 | `tools/bin/` | Wrapper scripts |
 | `tools/build-exporter.sh`, `tools/package.sh` | Build the exporter for an FPP version; package a release |
+| `tools/build-native.sh` | Compile the exporter to a native program that needs no Java |
 | `viewer/bin/discover.ts` | Finds a deployment's FPP files through the F Prime build cache |
 | `viewer/bin/host.ts`, `viewer/hub.html` | The version host and its page |
 | `viewer/bin/provenance.ts` | The repository, commit and branch a version file records |
@@ -518,9 +524,19 @@ tools/build-exporter.sh
 # Run from the source tree...
 tools/bin/fprime-viz view testbed/kestrel
 
-# ...or package a release that runs with only Java and Node
+# ...or package a release that runs with only Node
+tools/build-native.sh               # optional: a native exporter for this machine
+tools/build-native.sh --linux-x64   # optional: one for Linux x86-64, built in Docker
 tools/package.sh
 ```
+
+`tools/build-native.sh` compiles the exporter with GraalVM's `native-image`, the way
+FPP's own tools are built, so that running it needs no Java. It needs GraalVM
+(`FPP_GRAALVM_JAVA_HOME`, or unpacked under `~/.local/graalvm`); `--linux-x64` needs
+only Docker, and is slow on a machine that is not x86-64 because it runs under
+emulation. A release carries whichever native exporters have been built, and uses the
+jar, with Java, on every other kind of machine. The launchers in the source tree do the
+same.
 
 Tests and their data:
 
@@ -534,8 +550,9 @@ tools/bin/fprime-viz export testbed/heron-next -o models/heron-next
 (cd viewer && npm test)
 ```
 
-Java is found through `FPP_JAVA_HOME`, then `JAVA_HOME`, then a JDK under `~/.local/jdk`,
-then the `PATH`; the first that is version 23 or newer is used.
+Where the exporter runs from its jar, Java is found through `FPP_JAVA_HOME`, then
+`JAVA_HOME`, then a JDK under `~/.local/jdk`, then the `PATH`; the first that is version
+23 or newer is used.
 
 ### Keeping up with FPP
 

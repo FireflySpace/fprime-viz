@@ -27,7 +27,7 @@
       <p>A version is every deployment of one commit, exported on the machine that builds the project. This host only stores and serves it.</p>
       <ol class="steps">
         <li>
-          <b>Get the tool.</b> It needs Node 18+ and Java 23+.
+          <b>Get the tool.</b> It needs Node 18+. Java 23+ is needed only on machines other than Linux x86-64 and Apple silicon Macs.
           <div class="cmd"><code>git clone -b release https://github.com/JamesHollyer/fprime-viz</code></div>
           <p class="muted">The release is built for one FPP version (<code>fprime-viz/lib/fpp.version</code>). Your project's version is in <code>grep fprime-fpp &lt;F Prime checkout&gt;/requirements.txt</code>, and the tool warns when they differ.</p>
         </li>

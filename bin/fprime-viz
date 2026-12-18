@@ -1,5 +1,6 @@
 #!/bin/sh
-# fprime-viz: topology viewer for F Prime. Needs Node 18 or newer and Java 23 or newer.
+# fprime-viz: topology viewer for F Prime. Needs Node 18 or newer, and Java 23 or newer
+# on machines the release has no native exporter for (see lib/native).
 here="$(cd "$(dirname "$0")" && pwd)"
 command -v node >/dev/null 2>&1 || { echo "fprime-viz: Node.js was not found; install Node 18 or newer" >&2; exit 1; }
 exec node "$here/../lib/cli.mjs" "$@"
