@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { alignTopologies } from '../src/core/align.ts';
 import { summarise } from '../src/core/summary.ts';
 import { unify } from '../src/core/unified.ts';
 import { parseVersionFile, shortLabel, type VersionFile } from '../src/core/version.ts';
@@ -324,28 +325,40 @@ export function createHost(opts: HostOptions): { server: Server; store: Store } 
         return { after: d.model, sidecar: d.groups, labels: { after: shortLabel(store.get(id)!) }, home: `../../../?repo=${encodeURIComponent(v.repo)}` };
       });
     }
-    if (seg[0] === 'c' && /^\d+$/.test(seg[1] ?? '') && /^\d+$/.test(seg[2] ?? '') && seg.length >= 4) {
-      const a = Number(seg[1]), b = Number(seg[2]);
-      for (const id of [a, b]) if (!store.get(id)) throw new HttpError(404, `version ${id} does not exist`);
-      if (seg.length === 4) { res.writeHead(301, { location: `${path}/` }).end(); return; }
-      const name = seg[3], rest = seg.slice(4).join('/');
-      const pair = () => {
-        const va = load(a), vb = load(b);
-        return { va: store.get(a)!, vb: store.get(b)!, before: deploymentOf(va, name), after: deploymentOf(vb, name) };
-      };
-      if (rest === 'summary.md') {
-        const { va, vb, before, after } = pair();
-        res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
-        res.end(summarise(unify(after.model, before.model), { before: shortLabel(va), after: shortLabel(vb) }));
-        return;
-      }
-      return viewer(res, rest, () => {
-        const { va, vb, before, after } = pair();
-        return {
-          before: before.model, after: after.model, sidecar: after.groups ?? before.groups,
-          labels: { before: shortLabel(va), after: shortLabel(vb) }, home: `../../../../?repo=${encodeURIComponent(vb.repo)}`,
+    // A comparison: /c/<base>/<head>/<deployment>/ for one deployment in two versions, or
+    // /c/<base>/<deployment>/<head>/<deployment>/ for two different deployments, which may
+    // be of one version. A deployment's name never starts with a digit.
+    if (seg[0] === 'c' && /^\d+$/.test(seg[1] ?? '')) {
+      const cross = !/^\d+$/.test(seg[2] ?? '') && /^\d+$/.test(seg[3] ?? '');
+      const lead = cross ? 5 : 4;
+      if (seg.length >= lead && (cross || /^\d+$/.test(seg[2] ?? ''))) {
+        const a = Number(seg[1]), b = Number(cross ? seg[3] : seg[2]);
+        const nameA = cross ? seg[2] : seg[3], nameB = cross ? seg[4] : seg[3];
+        for (const id of [a, b]) if (!store.get(id)) throw new HttpError(404, `version ${id} does not exist`);
+        if (seg.length === lead) { res.writeHead(301, { location: `${path}/` }).end(); return; }
+        const rest = seg.slice(lead).join('/');
+        const pair = () => {
+          const va = load(a), vb = load(b);
+          const before = deploymentOf(va, nameA), after = deploymentOf(vb, nameB);
+          // Two different deployments: say which is which, and line their names up
+          const label = (v: VersionSummary, name: string) =>
+            nameA === nameB ? shortLabel(v) : a === b ? name : `${name} (${shortLabel(v)})`;
+          return {
+            before: alignTopologies(before.model, after.model).before, after: after.model, groups: after.groups ?? before.groups,
+            labels: { before: label(store.get(a)!, nameA), after: label(store.get(b)!, nameB) }, repo: vb.repo,
+          };
         };
-      });
+        if (rest === 'summary.md') {
+          const { before, after, labels } = pair();
+          res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
+          res.end(summarise(unify(after, before), labels));
+          return;
+        }
+        return viewer(res, rest, () => {
+          const { before, after, groups, labels, repo } = pair();
+          return { before, after, sidecar: groups, labels, home: `${'../'.repeat(lead)}?repo=${encodeURIComponent(repo)}` };
+        });
+      }
     }
     if (path === '/' || path === '/index.html') return file(res, '/hub.html');
     if (seg[0] === 'assets') return file(res, path);

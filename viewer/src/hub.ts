@@ -115,28 +115,69 @@ function renderCompare(): void {
   const [x, y] = state.picked;
   bar.hidden = !x;
   if (!x) return;
-  if (!y) {
-    $('compare-what').textContent = `${x.commit.slice(0, 10)} picked. Pick one more version to compare with.`;
-    for (const id of ['compare-dep', 'compare-go', 'compare-md']) $(id).hidden = true;
+  const one = $('compare-dep') as HTMLSelectElement;
+  const from = $('compare-base-dep') as HTMLSelectElement, to = $('compare-head-dep') as HTMLSelectElement;
+  const go = $('compare-go') as HTMLAnchorElement, md = $('compare-md') as HTMLAnchorElement;
+  const cross = $('compare-cross') as HTMLInputElement;
+  const show = (...ids: string[]) => {
+    for (const id of ['compare-dep', 'compare-base-dep', 'compare-arrow', 'compare-head-dep', 'compare-cross-wrap', 'compare-go', 'compare-md']) $(id).hidden = !ids.includes(id);
+  };
+  // Two versions, older first; with one picked, both sides are that version
+  const [base, head] = !y ? [x, x] : Date.parse(x.committedAt) <= Date.parse(y.committedAt) ? [x, y] : [y, x];
+  const common = head.deployments.filter(d => base.deployments.some(b => b.name === d.name));
+  // Comparing two different deployments is the exception, asked for with the checkbox.
+  // It is offered when there is another deployment to choose on either side.
+  const offer = y ? base.deployments.length > 1 || head.deployments.length > 1 || !common.length : x.deployments.length > 1;
+  if (!offer) cross.checked = false;
+  cross.onchange = renderCompare;
+  const link = (path: string) => {
+    go.href = new URL(path, root).href;
+    md.href = new URL(`${path}summary.md`, root).href;
+  };
+
+  if (cross.checked) {
+    $('compare-what').replaceChildren(h('code', {}, base.commit.slice(0, 10)), ...(y ? [' → ', h('code', {}, head.commit.slice(0, 10))] : [' : two of its deployments']));
+    const fill = (select: HTMLSelectElement, v: VersionSummary, wanted: string | undefined) => {
+      const keep = select.dataset.version === String(v.id) ? select.value : undefined;
+      select.replaceChildren(...v.deployments.map(d => h('option', { value: d.name }, deploymentLabel(d))));
+      select.dataset.version = String(v.id);
+      const pick = [keep, wanted].find(n => n && v.deployments.some(d => d.name === n));
+      if (pick) select.value = pick;
+    };
+    fill(from, base, y ? common[0]?.name : base.deployments[0].name);
+    fill(to, head, y ? common[0]?.name : head.deployments[1]?.name);
+    // Within one version, never start on the same deployment twice
+    if (!y && from.value === to.value) to.value = head.deployments.find(d => d.name !== from.value)?.name ?? to.value;
+    const update = () => {
+      const a = encodeURIComponent(from.value), b = encodeURIComponent(to.value);
+      // One deployment in two versions keeps the short address
+      link(from.value === to.value ? `c/${base.id}/${head.id}/${b}/` : `c/${base.id}/${a}/${head.id}/${b}/`);
+      go.hidden = md.hidden = base.id === head.id && from.value === to.value;
+    };
+    from.onchange = to.onchange = update;
+    show('compare-base-dep', 'compare-arrow', 'compare-head-dep', 'compare-cross-wrap', 'compare-go', 'compare-md');
+    update();
     return;
   }
-  const [base, head] = Date.parse(x.committedAt) <= Date.parse(y.committedAt) ? [x, y] : [y, x];
-  const common = head.deployments.filter(d => base.deployments.some(b => b.name === d.name));
+  if (!y) {
+    $('compare-what').textContent = `${x.commit.slice(0, 10)} picked. Pick one more version to compare with.`;
+    show(...(offer ? ['compare-cross-wrap'] : []));
+    return;
+  }
+  // The usual comparison: one deployment, in the two versions
   $('compare-what').replaceChildren(h('code', {}, base.commit.slice(0, 10)), ' → ', h('code', {}, head.commit.slice(0, 10)));
-  const select = $('compare-dep') as HTMLSelectElement;
-  const keep = select.value;
-  select.replaceChildren(...common.map(d => h('option', { value: d.name }, deploymentLabel(d))));
-  if (common.some(d => d.name === keep)) select.value = keep;
-  const go = $('compare-go') as HTMLAnchorElement, md = $('compare-md') as HTMLAnchorElement;
-  const update = () => {
-    const dep = encodeURIComponent(select.value);
-    go.href = new URL(`c/${base.id}/${head.id}/${dep}/`, root).href;
-    md.href = new URL(`c/${base.id}/${head.id}/${dep}/summary.md`, root).href;
-  };
-  select.onchange = update;
-  select.hidden = go.hidden = md.hidden = !common.length;
-  if (!common.length) $('compare-what').append('  These two versions share no deployment.');
-  else update();
+  if (!common.length) {
+    $('compare-what').append('  These two versions share no deployment.');
+    show('compare-cross-wrap');
+    return;
+  }
+  const keep = one.value;
+  one.replaceChildren(...common.map(d => h('option', { value: d.name }, deploymentLabel(d))));
+  if (common.some(d => d.name === keep)) one.value = keep;
+  const update = () => link(`c/${base.id}/${head.id}/${encodeURIComponent(one.value)}/`);
+  one.onchange = update;
+  show('compare-dep', ...(offer ? ['compare-cross-wrap'] : []), 'compare-go', 'compare-md');
+  update();
 }
 
 function command(): string {
@@ -199,7 +240,7 @@ function bind(): void {
   $('more').onclick = () => void load(true);
   $('upload-open').onclick = openUpload;
   $('upload-close').onclick = () => { $('upload').hidden = true; };
-  $('compare-clear').onclick = () => { state.picked = []; render(); renderCompare(); };
+  $('compare-clear').onclick = () => { state.picked = []; ($('compare-cross') as HTMLInputElement).checked = false; render(); renderCompare(); };
   $('copy').onclick = () => {
     void navigator.clipboard?.writeText(command());
     $('copy').textContent = 'Copied';

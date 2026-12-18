@@ -426,6 +426,17 @@ A commit is stored once. Uploading a stored commit
 again does not store the file again, but sets the branch to the uploaded one (when it
 names one) and adds its tags.
 
+**Comparing two different topologies.** Two picked versions are compared on one
+deployment that both hold. Tick *Different deployments* to choose a deployment on each
+side instead; with one version picked that holds several deployments, the same checkbox
+compares two of them.
+Components are matched by instance name. Deployments that are near copies of each other
+usually sit in modules of their own (`Flight.rateGroup1` and `Sil.rateGroup1`), so names
+that differ only by the deployment's module are treated as the same component; what has
+no counterpart shows as added or removed. From the command line, the same comparison is
+`fprime-viz diff <before> <after> --before-deployment <name> --deployment <name>`, where
+`<before>` and `<after>` may be the same project or version file.
+
 **Settings** (environment variables):
 
 | Variable | Default | Meaning |
@@ -446,6 +457,7 @@ biggest version file.
 | `GET /api/versions?q=&repo=&limit=&offset=` | Stored versions, newest commit first |
 | `GET /api/versions/<id>/file` | The whole version file |
 | `GET /c/<base>/<head>/<deployment>/summary.md` | The comparison as Markdown, for a pull request |
+| `GET /c/<base>/<deployment>/<head>/<deployment>/summary.md` | The same for two different deployments; `<base>` and `<head>` may be one version |
 
 `fprime-viz view`, `diff` and `summary` also read version files, so a version can be
 looked at without a host.

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHost, type VersionSummary } from '../bin/host.ts';
 import type { VersionFile } from '../src/core/version.ts';
+import { renameModel } from '../src/core/align.ts';
 import { loadModel } from './helpers.ts';
 
 const BASE = '1111111111111111111111111111111111111111';
@@ -78,6 +79,38 @@ describe('host', () => {
     expect(await find('Kestrel.Kestrel')).toHaveLength(2);
     expect((await h.get<{ total: number }>('/api/versions?repo=github.com/other/repo')).total).toBe(0);
     expect((await h.get<{ repos: { repo: string; versions: number }[] }>('/api/repos')).repos).toEqual([{ repo: 'github.com/jameshollyer/fprime-viz', versions: 2, latest: '2026-12-02T10:00:00.000Z' }]);
+  });
+
+  it('compares two different deployments, of one version or of two', async () => {
+    // A commit with two deployments: the flight one, and a near copy in a module of its own
+    const sil = renameModel(loadModel('next'), n => (n === 'Kestrel.Kestrel' ? 'KestrelSil.Sil' : n.startsWith('Kestrel.') ? `KestrelSil.${n.slice(8)}` : n));
+    const flight = loadModel('base');
+    const file = versionFile('3333333333333333333333333333333333333333', {
+      branch: 'sil', tags: [], deployments: { 'Kestrel.Kestrel': { path: 'Kestrel', model: flight }, 'KestrelSil.Sil': { path: 'KestrelSil', model: sil } },
+    });
+    // A host of its own, so the versions the other tests count stay as they are
+    const h = await start();
+    expect((await h.upload(json(versionFile(BASE)))).status).toBe(201);
+    const r = await h.upload(json(file));
+    expect(r.status).toBe(201);
+    const id = ((await r.json()) as { version: VersionSummary }).version.id;
+    type Session = { before: { topology: string; instances: { name: string }[] }; after: { topology: string }; labels: { before: string; after: string }; home: string };
+    const within = await h.get<Session>(`/c/${id}/Kestrel.Kestrel/${id}/KestrelSil.Sil/session.json`);
+    expect(within.labels).toEqual({ before: 'Kestrel.Kestrel', after: 'KestrelSil.Sil' });
+    // The flight side's names are lined up with the other deployment's
+    expect(within.before.topology).toBe('KestrelSil.Sil');
+    expect(within.before.instances.some(i => i.name === 'KestrelSil.thermalController')).toBe(true);
+    expect(within.home).toBe('../../../../../?repo=github.com%2Fjameshollyer%2Ffprime-viz');
+    const across = await h.get<Session>(`/c/1/Kestrel.Kestrel/${id}/KestrelSil.Sil/session.json`);
+    expect(across.labels.before).toMatch(/^Kestrel\.Kestrel \(/);
+    expect(across.labels.after).toMatch(/^KestrelSil\.Sil \(/);
+    const md = await (await fetch(`${h.url}/c/${id}/Kestrel.Kestrel/${id}/KestrelSil.Sil/summary.md`)).text();
+    expect(md).toContain('Kestrel.Kestrel → KestrelSil.Sil');
+    expect(md).not.toContain('No topology changes');
+    expect((await fetch(`${h.url}/c/${id}/Kestrel.Kestrel/${id}/KestrelSil.Sil`, { redirect: 'manual' })).status).toBe(301);
+    expect((await fetch(`${h.url}/c/${id}/Nope.Nope/${id}/KestrelSil.Sil/session.json`)).status).toBe(404);
+    expect((await fetch(`${h.url}/c/${id}/Kestrel.Kestrel/999/KestrelSil.Sil/session.json`)).status).toBe(404);
+    await h.stop();
   });
 
   it('gives the viewer one version, or two to compare', async () => {

@@ -50,3 +50,5 @@ body.hub #top > .search { flex: 0 1 460px; }
 body.hub #q { width: 100%; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); }
 body.hub button.primary { padding: 6px 14px; }
 #count { font-size: 12px; }
+
+.compare .check { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; cursor: pointer; }

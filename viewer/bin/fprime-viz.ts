@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import type { Sidecar } from '../src/core/groups.ts';
 import type { Model } from '../src/core/model.ts';
+import { alignTopologies } from '../src/core/align.ts';
 import { summarise } from '../src/core/summary.ts';
 import { unify } from '../src/core/unified.ts';
 import { deploymentsOf, discover, findBuildDir, under } from './discover.ts';
@@ -61,6 +62,9 @@ A plain directory of .fpp files with no build cache is scanned instead.
 
 Options:
   --deployment <name>  which deployment to show when the directory holds several
+  --before-deployment <name>  with diff or summary of two inputs: the deployment to take
+                       from <before>, to compare two different topologies. Components
+                       are matched by name, leaving out each deployment's own module
   --build <platform>   which build cache to read (build-fprime-automatic-<platform>), or its path
   --fprime <dir>       F Prime checkout; only needed for a directory with no build cache
                        (default: $FPRIME_ROOT, or upstream/fprime next to this tool)
@@ -79,7 +83,7 @@ interface Args {
 
 function parseArgs(argv: string[]): Args {
   const positional: string[] = [], flags = new Map<string, string | true>();
-  const valued = new Set(['--groups', '--port', '--fprime', '--base', '--since', '--head', '--build', '--deployment', '--generate-command', '-o', '--data', '--listen', '--repo', '--branch']);
+  const valued = new Set(['--groups', '--port', '--fprime', '--base', '--since', '--head', '--build', '--deployment', '--before-deployment', '--generate-command', '-o', '--data', '--listen', '--repo', '--branch']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (valued.has(a)) flags.set(a, argv[++i] ?? '');
@@ -781,13 +785,28 @@ function main(): void {
         labels = { before: base.label, after: head ?? 'working tree' };
       } else {
         if (!a || !b) die(`usage: fprime-viz ${command} <before> <after>`);
-        const old = loadModel(a, args), now = loadModel(b, args);
+        // --before-deployment picks another deployment for the first of the two, to
+        // compare two different topologies; --deployment alone names it on both sides
+        const first = args.flags.get('--before-deployment');
+        const old = loadModel(a, first === undefined ? args : { ...args, flags: new Map(args.flags).set('--deployment', first) });
+        const now = loadModel(b, args);
         ({ model: before } = old);
         ({ model: after, inputs, groups } = now);
         // Name each side by the first path segment that tells them apart
         const pa = resolve(a).split(sep).reverse(), pb = resolve(b).split(sep).reverse();
         const i = pa.findIndex((part, k) => part !== pb[k]);
         labels = { before: old.label ?? pa[Math.max(0, i)], after: now.label ?? pb[Math.max(0, i)] };
+        if (before.topology !== after.topology) {
+          // Two different topologies: say which is which, and line their names up
+          const same = labels.before === labels.after;
+          labels = {
+            before: same ? before.topology : `${before.topology} (${labels.before})`,
+            after: same ? after.topology : `${after.topology} (${labels.after})`,
+          };
+          const aligned = alignTopologies(before, after);
+          if (aligned.renamed.size > 1) note(`matched ${aligned.renamed.size - 1} names of ${before.topology} with the same names in ${after.topology}`);
+          before = aligned.before;
+        }
         project = b;
       }
       if (command === 'summary') {
