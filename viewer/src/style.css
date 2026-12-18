@@ -428,3 +428,12 @@ a.source.small { font-size: 11px; margin-left: 6px; }
 }
 #footer #legend, #footer #status { position: static; }
 #footer #status { margin-left: auto; }
+
+/* Topology ports: a named dot on a subtopology's border */
+.tport .dot { fill: var(--surface); stroke: var(--edge); stroke-width: 1.8; }
+.tport.status-added .dot { stroke: var(--added); }
+.tport.status-removed .dot { stroke: var(--removed); }
+.tport.status-changed .dot { stroke: var(--changed); }
+.tport .tport-label { font-size: 10.5px; font-weight: 600; fill: var(--muted); paint-order: stroke; stroke: var(--group-fill); stroke-width: 3px; stroke-linejoin: round; }
+.node.group.collapsed .tport .tport-label { stroke: var(--surface); }
+.node.group.collapsed .divider { stroke: var(--border); }

@@ -824,7 +824,7 @@ export class App {
     if (!this.graph) return;
     const shown = [...this.graph.nodes.values()].filter(n => n.kind === 'instance').length;
     const groups = [...this.graph.nodes.values()].filter(n => n.kind === 'group' && n.collapsed).length;
-    const conns = this.graph.edges.reduce((n, e) => n + e.connections.length, 0);
+    const conns = new Set(this.graph.edges.flatMap(e => e.connections)).size;
     const hidden = this.u.connections.length - this.u.connections.filter(c => !this.state.hiddenLayers.has(c.layer)).length;
     const parts = [
       groups ? `${groups} group${groups === 1 ? '' : 's'}` : '',
@@ -1027,9 +1027,12 @@ export class App {
     if (sel.kind === 'edge') {
       const e = this.graph.edges.find(x => x.id === sel.id);
       if (!e) return undefined;
-      const a = this.graph.nodes.get(e.from.node)!, b = this.graph.nodes.get(e.to.node)!;
+      const name = (end: typeof e.from) => {
+        const label = this.graph!.nodes.get(end.node)!.label;
+        return end.tport ? `${label} ▸ ${this.graph!.tports.get(end.tport)?.name ?? ''}` : label;
+      };
       return [
-        h('h2', {}, `${a.label} ${e.reverse ? '↔' : '→'} ${b.label}`),
+        h('h2', {}, `${name(e.from)} ${e.reverse ? '↔' : '→'} ${name(e.to)}`),
         h('div', { class: 'type' }, `${e.connections.length} connection${e.connections.length === 1 ? '' : 's'}`),
         h('h3', {}, 'Connections'),
         ...this.connectionList(e.connections),

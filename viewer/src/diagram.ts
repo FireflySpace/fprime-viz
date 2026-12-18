@@ -1,6 +1,7 @@
 // SVG rendering of the visible graph, with pan and zoom.
 
 import type { Box, Layout, Point } from './core/layout.ts';
+import { dotPoint } from './core/layout.ts';
 import type { VEdge, VGraph, VNode } from './core/view.ts';
 import { outsideText, portDetail, SIZES } from './core/view.ts';
 
@@ -93,6 +94,14 @@ interface End {
   dx: number;
   dy: number;
   side: Side4;
+  /** Size of the node when the drag started: an end on the right or bottom of a
+   *  group stays on that border when the group grows */
+  w: number;
+  h: number;
+}
+
+function endPoint(e: End, box: Box): Point {
+  return { x: box.x + e.dx + (e.side === 'right' ? box.w - e.w : 0), y: box.y + e.dy + (e.side === 'bottom' ? box.h - e.h : 0) };
 }
 
 /** What a drag of a component or group needs to know, worked out when it starts */
@@ -311,7 +320,7 @@ export class Diagram {
       seen.add(n.id);
       const box = layout.boxes.get(n.id)!;
       const open = n.kind === 'group' && !n.collapsed;
-      const signature = Diagram.signature(n, box);
+      const signature = this.signature(n, box);
       let g = this.nodeEls.get(n.id);
       const layer = open ? this.groupLayer : this.nodeLayer;
       if (!g || g.dataset.signature !== signature || g.parentNode !== layer) {
@@ -353,8 +362,9 @@ export class Diagram {
   }
 
   /** Changes when a node has to be drawn again */
-  private static signature(n: VNode, box: Box): string {
-    return `${n.kind}|${n.collapsed}|${n.level}|${box.w}|${box.h}|${n.status}|${n.label}|${n.sublabel}|${n.ports.map(p => p.name + p.edge[0]).join(',')}|${JSON.stringify(n.badge)}|${n.outside}|${n.ports.map(p => p.outside).join(',')}`;
+  private signature(n: VNode, box: Box): string {
+    const dots = n.tports.map(t => { const d = this.layout?.dots.get(t.id); return `${t.name}${t.status[0]}${d?.side[0]}${d?.at}`; }).join(',');
+    return `${dots}|${n.kind}|${n.collapsed}|${n.level}|${box.w}|${box.h}|${n.status}|${n.label}|${n.sublabel}|${n.ports.map(p => p.name + p.edge[0]).join(',')}|${JSON.stringify(n.badge)}|${n.outside}|${n.ports.map(p => p.outside).join(',')}`;
   }
 
   // -------------------------------------------------------------------------
@@ -393,16 +403,19 @@ export class Diagram {
       around.push({ node: a, start, margin });
     }
     const follow: Move['follow'] = [], carried: Move['carried'] = [];
+    // A dot on a group that grows around the dragged node moves with that group's border
+    const growing = new Set(around.map(a => a.node.id));
     for (const edge of graph.edges) {
       const from = moved.has(edge.from.node), to = moved.has(edge.to.node);
       const pts = layout.routes.get(edge.id);
-      if ((!from && !to) || !pts || pts.length < 2) continue;
+      const onFrame = (!!edge.from.tport && growing.has(edge.from.node)) || (!!edge.to.tport && growing.has(edge.to.node));
+      if ((!from && !to && !onFrame) || !pts || pts.length < 2) continue;
       if (from && to) { carried.push({ edge, start: pts.map(p => ({ ...p })) }); continue; }
       // Each end is taken to belong to the node it lies on
       const boxes = [layout.boxes.get(edge.from.node)!, layout.boxes.get(edge.to.node)!];
       const first = pts[0], last = pts[pts.length - 1];
       const straight = distanceTo(first, boxes[0]) + distanceTo(last, boxes[1]) <= distanceTo(first, boxes[1]) + distanceTo(last, boxes[0]);
-      const end = (p: Point, id: string, box: Box): End => ({ node: id, dx: p.x - box.x, dy: p.y - box.y, side: sideOf(p, box) });
+      const end = (p: Point, id: string, box: Box): End => ({ node: id, dx: p.x - box.x, dy: p.y - box.y, side: sideOf(p, box), w: box.w, h: box.h });
       follow.push({
         edge,
         a: end(first, straight ? edge.from.node : edge.to.node, straight ? boxes[0] : boxes[1]),
@@ -482,7 +495,7 @@ export class Diagram {
       if (resized) {
         // A frame is drawn for its size: draw it again, keeping how it is highlighted
         const fresh = this.drawNode(a.node, box);
-        fresh.dataset.signature = Diagram.signature(a.node, box);
+        fresh.dataset.signature = this.signature(a.node, box);
         for (const cls of ['selected', 'related', 'focus']) fresh.classList.toggle(cls, g.classList.contains(cls));
         g.replaceWith(fresh);
         this.nodeEls.set(a.node.id, fresh);
@@ -501,11 +514,21 @@ export class Diagram {
     for (const c of m.carried) redraw(c.edge, c.start.map(p => ({ x: p.x + dx, y: p.y + dy })));
     for (const f of m.follow) {
       const boxA = layout.boxes.get(f.a.node)!, boxB = layout.boxes.get(f.b.node)!;
-      redraw(f.edge, routeBetween(
-        { x: boxA.x + f.a.dx, y: boxA.y + f.a.dy }, f.a.side, boxA,
-        { x: boxB.x + f.b.dx, y: boxB.y + f.b.dy }, f.b.side, boxB));
+      redraw(f.edge, routeBetween(endPoint(f.a, boxA), this.leaving(f.edge, f.a, boxA), boxA, endPoint(f.b, boxB), this.leaving(f.edge, f.b, boxB), boxB));
     }
     this.updateHeads();
+  }
+
+  /** Which way a followed line leaves its end. From a dot on a group's border, a line
+   *  to something inside the group leaves inwards. */
+  private leaving(edge: VEdge, e: End, box: Box): Side4 {
+    const end = edge.from.node === e.node && edge.from.tport ? edge.from : edge.to.node === e.node && edge.to.tport ? edge.to : undefined;
+    if (!end) return e.side;
+    const other = this.graph!.nodes.get((end === edge.from ? edge.to : edge.from).node);
+    let inside = false;
+    for (let n = other?.parent; n; n = n.parent) if (n.id === e.node) inside = true;
+    if (!inside) return e.side;
+    return ({ left: 'right', right: 'left', top: 'bottom', bottom: 'top' } as const)[e.side];
   }
 
   private drawNode(n: VNode, box: Box): SVGGElement {
@@ -522,6 +545,7 @@ export class Diagram {
       const badgeWidth = this.badges(row, n, 16 + titleWidth, 11);
       row.style.setProperty('--fit', fitScale((box.w - 32) / (titleWidth + badgeWidth), 3.5));
       g.append(row);
+      this.dots(g, n, box, false);
     } else if (n.kind === 'group') {
       g.classList.add('collapsed', `kind-${n.group!.kind}`);
       g.append(el('rect', { x: 5, y: 5, width: box.w, height: box.h, rx: 10 }, 'stack'));
@@ -530,7 +554,9 @@ export class Diagram {
       g.append(name);
       g.append(text(n.sublabel, { x: 18, y: 49 }, 'sub'));
       const badgeWidth = this.badges(g, n, box.w - 12, 12, true);
-      name.style.setProperty('--fit', fitScale((box.w - 32 - badgeWidth) / (n.label.length * 15 * 0.62), (box.h - 14) / 18));
+      name.style.setProperty('--fit', n.tports.length ? '1' : fitScale((box.w - 32 - badgeWidth) / (n.label.length * 15 * 0.62), (box.h - 14) / 18));
+      if (n.tports.length) g.append(el('line', { x1: 0, x2: box.w, y1: SIZES.closedHeader - 2, y2: SIZES.closedHeader - 2 }, 'divider'));
+      this.dots(g, n, box, true);
     } else {
       const i = n.instance!;
       g.classList.add(`kind-${i.kind}`);
@@ -590,6 +616,30 @@ export class Diagram {
     return g;
   }
 
+  /**
+   * Topology ports: a named dot on the group's border. On an open group the outside and
+   * inside lines meet at it, and the name sits above the line that runs on inwards; on
+   * a closed group the name sits beside the dot, like a component's port.
+   */
+  private dots(g: SVGGElement, n: VNode, box: Box, closed: boolean): void {
+    for (const t of n.tports) {
+      const place = this.layout?.dots.get(t.id);
+      if (!place) continue;
+      const at = dotPoint(place, { x: 0, y: 0, w: box.w, h: box.h });
+      const dot = el('g', {}, `tport status-${t.status} tport-${t.direction ?? 'input'}`);
+      dot.dataset.tport = t.id;
+      dot.append(el('circle', { cx: at.x, cy: at.y, r: 5 }, 'dot'));
+      const right = place.side === 'right';
+      const label = place.side === 'top' ? { x: at.x + 8, y: at.y + 14 } : place.side === 'bottom' ? { x: at.x + 8, y: at.y - 8 }
+        : { x: at.x + (right ? -10 : 10), y: at.y + (closed ? 3.5 : -6) };
+      dot.append(text(t.name, { ...label, 'text-anchor': right ? 'end' : 'start' }, 'tport-label'));
+      const tip = el('title');
+      tip.textContent = [`${t.topology}.${t.name}${t.target ? ` = ${t.target}` : ''}`, [t.direction, t.type].filter(Boolean).join(' '), t.annotation].filter(Boolean).join('\n');
+      dot.append(tip);
+      g.append(dot);
+    }
+  }
+
   /** Draws the change badges; returns the width they take */
   private badges(g: SVGGElement, n: VNode, x: number, y: number, rightAligned = false): number {
     const parts: [string, string][] = [];
@@ -611,13 +661,16 @@ export class Diagram {
 
   private drawEdge(e: VEdge, pts: Point[]): SVGGElement {
     const bundle = !e.from.port && !e.to.port;
-    const g = el('g', {}, `edge status-${e.status}${bundle ? ' bundle' : ''}`);
+    // A line that ends at a topology port's dot carries on from it: no arrowhead there
+    const through = !!e.to.tport;
+    const g = el('g', {}, `edge status-${e.status}${bundle ? ' bundle' : ''}${through ? ' through' : ''}`);
     g.dataset.id = e.id;
     const d = pathOf(pts);
     const count = e.connections.length;
     const width = bundle ? Math.min(6, 1.4 + Math.log2(count) * 0.9) : 1.3;
     g.append(el('path', { d }, 'hit'));
-    const line = el('path', { d, 'stroke-width': width, 'marker-end': `url(#arrow-${e.status}-end)` }, 'line');
+    const line = el('path', { d, 'stroke-width': width }, 'line');
+    if (!through) line.setAttribute('marker-end', `url(#arrow-${e.status}-end)`);
     line.style.setProperty('--w', String(width));
     if (bundle && e.reverse > 0) line.setAttribute('marker-start', `url(#arrow-${e.status}-start)`);
     g.append(line);
@@ -692,7 +745,7 @@ export class Diagram {
       }
       if (!h) {
         const line = g.querySelector<SVGPathElement>('.line');
-        if (!line) continue;
+        if (!line || g.classList.contains('through')) continue;
         const status = /status-(\w+)/.exec(g.getAttribute('class') ?? '')?.[1] ?? 'same';
         const make = () => { const head = el('path', {}, `head arrow ${status}`); g.append(head); return head; };
         h = { line, total: line.getTotalLength(), end: make(), start: line.hasAttribute('marker-start') ? make() : undefined, dashed: status === 'removed' };
@@ -722,29 +775,37 @@ export class Diagram {
   private applySelection(): void {
     const sel = this.selection;
     const nodes = new Set<string>(), edges = new Set<string>();
+    // A group is not lit just because a line passes through a dot on its border
+    const add = (e: VEdge) => { edges.add(e.id); if (!e.from.tport) nodes.add(e.from.node); if (!e.to.tport) nodes.add(e.to.node); };
     if (sel && this.graph) {
       if (sel.kind === 'node' && this.graph.nodes.has(sel.id)) {
         nodes.add(sel.id);
-        const inside = (id: string) => {
-          for (let n = this.graph!.nodes.get(id); n; n = n.parent) if (n.id === sel.id) return true;
+        const inside = (id: string | undefined) => {
+          for (let n = id ? this.graph!.nodes.get(id) : undefined; n; n = n.parent) if (n.id === sel.id) return true;
           return false;
         };
+        // By connection, so a line drawn in parts through topology ports lights up whole
+        const rep = (instance: string) => this.graph!.repOf.get(instance)?.id;
         for (const e of this.graph.edges) {
-          if (inside(e.from.node) || inside(e.to.node)) { edges.add(e.id); nodes.add(e.from.node); nodes.add(e.to.node); }
+          if (e.connections.some(c => inside(rep(c.from.instance)) || inside(rep(c.to.instance)))) add(e);
         }
       } else if (sel.kind === 'edge') {
         const e = this.graph.edges.find(x => x.id === sel.id);
-        if (e) { edges.add(e.id); nodes.add(e.from.node); nodes.add(e.to.node); }
+        if (e) {
+          const ids = new Set(e.connections);
+          for (const x of this.graph.edges) if (x === e || ((e.from.tport || e.to.tport) && x.connections.some(c => ids.has(c)))) add(x);
+        }
       } else if (sel.kind === 'nodes') {
         // Several things: they stand out together with the lines that run between them
         const picked = new Set(sel.ids.filter(id => this.graph!.nodes.has(id)));
-        const inside = (id: string) => {
-          for (let n = this.graph!.nodes.get(id); n; n = n.parent) if (picked.has(n.id)) return true;
+        const inside = (id: string | undefined) => {
+          for (let n = id ? this.graph!.nodes.get(id) : undefined; n; n = n.parent) if (picked.has(n.id)) return true;
           return false;
         };
+        const rep = (instance: string) => this.graph!.repOf.get(instance)?.id;
         for (const id of picked) nodes.add(id);
         for (const e of this.graph.edges) {
-          if (inside(e.from.node) && inside(e.to.node)) { edges.add(e.id); nodes.add(e.from.node); nodes.add(e.to.node); }
+          if (e.connections.some(c => inside(rep(c.from.instance)) && inside(rep(c.to.instance)))) add(e);
         }
       }
     }

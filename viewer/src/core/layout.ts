@@ -1,8 +1,8 @@
 // Lays out the visible graph with ELK (layered, hierarchy-aware).
 
 import type { ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs/lib/elk-api';
-import type { Measure, VEdge, VGraph, VNode, VPort } from './view.ts';
-import { approxMeasure, arrangePorts, SIZES } from './view.ts';
+import type { Measure, VEdge, VEnd, VGraph, VNode, VPort } from './view.ts';
+import { approxMeasure, arrangePorts, endId, sizeClosed, SIZES } from './view.ts';
 
 export interface Box {
   x: number;
@@ -16,8 +16,33 @@ export interface Point {
   y: number;
 }
 
+/** Where a topology port's dot sits on its group's border */
+export interface DotPlace {
+  group: string;
+  side: 'left' | 'right' | 'top' | 'bottom';
+  /** Distance along that side, from the group's left or top */
+  at: number;
+}
+
+/** The dot's point, given where its group's box is now */
+export function dotPoint(d: DotPlace, box: Box): Point {
+  switch (d.side) {
+    case 'left': return { x: box.x, y: box.y + d.at };
+    case 'right': return { x: box.x + box.w, y: box.y + d.at };
+    case 'top': return { x: box.x + d.at, y: box.y };
+    default: return { x: box.x + d.at, y: box.y + box.h };
+  }
+}
+
+/** Room kept inside a group's border for the name of a topology port */
+export function dotLabelWidth(name: string): number {
+  return name.length * 6.1 + 14;
+}
+
 export interface Layout {
   boxes: Map<string, Box>;
+  /** Topology port dots, by id */
+  dots: Map<string, DotPlace>;
   /** Absolute poly-line of each edge, by edge id */
   routes: Map<string, Point[]>;
   width: number;
@@ -67,11 +92,21 @@ interface Fan {
 
 function toElk(n: VNode, joins: Map<string, ElkPort[]> = new Map()): ElkNode {
   if (n.kind === 'group' && !n.collapsed) {
+    // Topology ports: ELK picks the side and the place; the names are written just
+    // inside the border, so the sides they are likely to land on get room for them
+    const sideOf = (t: VNode['tports'][number]) => t.edge ?? (t.direction === 'output' ? 'right' : 'left');
+    const room = (side: 'left' | 'right') => Math.max(0, ...n.tports.filter(t => sideOf(t) === side).map(t => dotLabelWidth(t.name)));
+    const fixed = n.tports.length > 0 && n.tports.every(t => t.edge);
     return {
       id: n.id,
       children: n.children.map(c => toElk(c, joins)),
+      ports: n.tports.map(t => ({
+        id: t.id, width: 0, height: 0,
+        layoutOptions: (fixed ? { 'elk.port.side': t.edge === 'left' ? 'WEST' : 'EAST' } : {}) as Record<string, string>,
+      })),
       layoutOptions: {
-        'elk.padding': `[top=${SIZES.groupTitle + 10},left=18,bottom=18,right=18]`,
+        'elk.padding': `[top=${SIZES.groupTitle + 10},left=${18 + room('left')},bottom=18,right=${18 + room('right')}]`,
+        ...(n.tports.length ? { 'elk.portConstraints': fixed ? 'FIXED_SIDE' : 'FREE', 'elk.spacing.portPort': '20' } : {}),
       },
     };
   }
@@ -84,6 +119,19 @@ function toElk(n: VNode, joins: Map<string, ElkPort[]> = new Map()): ElkNode {
     layoutOptions: { 'elk.port.side': p.edge === 'left' ? 'WEST' : 'EAST' },
   }));
   ports.push(...joins.get(n.id) ?? []);
+  if (n.tports.length) {
+    // A closed group with topology ports: each has its row below the title (see sizeClosed)
+    return {
+      id: n.id,
+      width: n.width,
+      height: n.height,
+      ports: n.tports.map(t => ({
+        id: t.id, width: 0, height: 0, x: t.edge === 'left' ? 0 : n.width, y: t.y ?? 0,
+        layoutOptions: { 'elk.port.side': t.edge === 'left' ? 'WEST' : 'EAST' },
+      })),
+      layoutOptions: { 'elk.portConstraints': 'FIXED_POS' },
+    };
+  }
   return {
     id: n.id,
     width: n.width,
@@ -109,7 +157,7 @@ export async function layoutGraph(g: VGraph, overrides: Record<string, string> =
     if (!e.from.port === !e.to.port) continue;
     const at = portAt.get((e.from.port ?? e.to.port)!);
     if (!at) continue;
-    const box = e.from.port ? e.to.node : e.from.node;
+    const box = endId(e.from.port ? e.to : e.from);
     // Outputs and inputs are kept apart: a shared line would run both ways and look
     // as if the output fed the input
     const id = `fan:${at.node.id}|${box}|${at.port.edge}|${e.from.port ? 'out' : 'in'}`;
@@ -145,17 +193,32 @@ export async function layoutGraph(g: VGraph, overrides: Record<string, string> =
       id: fan.id, width: 0, height: 0, x: fan.x, y: fan.y,
       layoutOptions: { 'elk.port.side': fan.side === 'left' ? 'WEST' : 'EAST' },
     }]);
-    const box = fan.lines[0].edge.from.port ? fan.lines[0].edge.to.node : fan.lines[0].edge.from.node;
+    const box = endId(fan.lines[0].edge.from.port ? fan.lines[0].edge.to : fan.lines[0].edge.from);
     // As below: peers of a left-edge port lie to the left, so the line runs box to port
     fanEdges.push(fan.side === 'left' ? { id: fan.id, sources: [box], targets: [fan.id] } : { id: fan.id, sources: [fan.id], targets: [box] });
   }
 
+  // A dot kept on the left of its group is entered from outside and left towards the
+  // inside; on the right it is the other way round. A line that runs against that is
+  // given to ELK reversed, as for ports below.
+  const within = (id: string, group: string) => {
+    for (let n = g.nodes.get(id)?.parent; n; n = n.parent) if (n.id === group) return true;
+    return false;
+  };
+  const against = (dot: VEnd, other: VEnd, dotIsSource: boolean) => {
+    const side = dot.tport && g.tports.get(dot.tport)?.edge;
+    if (!side) return false;
+    const inside = within(other.node, dot.node);
+    return side === 'left' ? dotIsSource !== inside : dotIsSource === inside;
+  };
+
   const edges: ElkExtendedEdge[] = g.edges.filter(e => !fanned.has(e.id)).map(e => {
-    const from = e.from.port ?? e.from.node, to = e.to.port ?? e.to.node;
+    const from = endId(e.from), to = endId(e.to);
     // A source port on the left edge, or a target port on the right edge, means the
     // peers are that way, whatever side the other end is on
     const backwards = (e.from.port !== undefined && portEdge.get(e.from.port) === 'left')
-      || (e.to.port !== undefined && portEdge.get(e.to.port) === 'right');
+      || (e.to.port !== undefined && portEdge.get(e.to.port) === 'right')
+      || against(e.from, e.to, true) || against(e.to, e.from, false);
     if (backwards) reversed.add(e.id);
     return backwards ? { id: e.id, sources: [to], targets: [from] } : { id: e.id, sources: [from], targets: [to] };
   });
@@ -194,9 +257,18 @@ export async function layoutGraph(g: VGraph, overrides: Record<string, string> =
   }
 
   const boxes = new Map<string, Box>();
+  const dots = new Map<string, DotPlace>();
   const visit = (n: ElkNode, ox: number, oy: number) => {
     const x = ox + (n.x ?? 0), y = oy + (n.y ?? 0);
-    boxes.set(n.id, { x, y, w: n.width ?? 0, h: n.height ?? 0 });
+    const w = n.width ?? 0, h = n.height ?? 0;
+    boxes.set(n.id, { x, y, w, h });
+    for (const p of n.ports ?? []) {
+      if (!g.tports.has(p.id)) continue;
+      const px = (p.x ?? 0) + (p.width ?? 0) / 2, py = (p.y ?? 0) + (p.height ?? 0) / 2;
+      const near: [number, DotPlace['side'], number][] = [[Math.abs(px), 'left', py], [Math.abs(px - w), 'right', py], [Math.abs(py), 'top', px], [Math.abs(py - h), 'bottom', px]];
+      const [, side, at] = near.sort((a, b) => a[0] - b[0])[0];
+      dots.set(p.id, { group: n.id, side, at });
+    }
     for (const c of n.children ?? []) visit(c, x, y);
   };
   visit(out, 0, 0);
@@ -234,7 +306,7 @@ export async function layoutGraph(g: VGraph, overrides: Record<string, string> =
     }
   }
 
-  return { boxes, routes, width: out.width ?? 0, height: out.height ?? 0 };
+  return { boxes, dots, routes, width: out.width ?? 0, height: out.height ?? 0 };
 }
 
 /** Lays out the graph, then moves ports whose peers are all on the far side of
@@ -246,22 +318,61 @@ export async function layoutGraph(g: VGraph, overrides: Record<string, string> =
 export async function layoutWithPortSides(g: VGraph, measure: Measure = approxMeasure, fixedSides = false): Promise<{ layout: Layout; moved: number }> {
   const first = await layoutGraph(g);
   if (fixedSides) return { layout: first, moved: 0 };
-  const centre = (id: string) => { const b = first.boxes.get(id)!; return b.x + b.w / 2; };
+  // A dot counts where it is going to be, not where the first layout put it
+  const centre = (end: VEnd) => {
+    const b = first.boxes.get(end.node)!, dot = end.tport && first.dots.get(end.tport);
+    const kept = end.tport && g.tports.get(end.tport)?.edge;
+    return kept ? (kept === 'left' ? b.x : b.x + b.w) : dot ? dotPoint(dot, b).x : b.x + b.w / 2;
+  };
+
+  let moved = 0;
+  // Dots: each goes to the side of its group that its outside peers are on, and is
+  // then kept there. One with peers both ways stays where the first layout put it.
+  const inside = (id: string, group: string) => {
+    for (let n = g.nodes.get(id)?.parent; n; n = n.parent) if (n.id === group) return true;
+    return false;
+  };
+  const height = new Map<string, number>();
+  for (const t of g.tports.values()) {
+    const box = first.boxes.get(t.group)!, was = first.dots.get(t.id)?.side;
+    let left = 0, right = 0, ys = 0, count = 0;
+    for (const e of g.edges) {
+      const other = e.from.tport === t.id ? e.to : e.to.tport === t.id ? e.from : undefined;
+      if (!other || inside(other.node, t.group)) continue;
+      const x = centre(other);
+      if (x < box.x) left++; else if (x > box.x + box.w) right++;
+      const b = first.boxes.get(other.node)!, dot = other.tport && first.dots.get(other.tport);
+      ys += dot ? dotPoint(dot, b).y : b.y + b.h / 2;
+      count++;
+    }
+    height.set(t.id, count ? ys / count : 0);
+    const want = left > 0 && right === 0 ? 'left' : right > 0 && left === 0 ? 'right' : was === 'left' || was === 'right' ? was : t.direction === 'output' ? 'right' : 'left';
+    if (want !== was) moved++;
+    t.edge = want;
+  }
+  // A closed group: its dots in the order their peers lie, top to bottom, so lines
+  // cross as little as they can; its size depends on how many names each side holds
+  for (const n of g.nodes.values()) {
+    if (!n.collapsed || !n.tports.length) continue;
+    const before = n.tports.map(t => `${t.id}${t.edge}${t.y}`).join();
+    n.tports.sort((a, b) => height.get(a.id)! - height.get(b.id)!);
+    sizeClosed(n, measure);
+    if (n.tports.map(t => `${t.id}${t.edge}${t.y}`).join() !== before) moved++;
+  }
 
   // Which way each port's peers lie
   const peers = new Map<string, { left: number; right: number }>();
-  const note = (port: string | undefined, node: string, peer: string) => {
+  const note = (port: string | undefined, node: VEnd, peer: VEnd) => {
     if (!port) return;
     const tally = peers.get(port) ?? { left: 0, right: 0 };
     if (centre(peer) < centre(node)) tally.left++; else tally.right++;
     peers.set(port, tally);
   };
   for (const e of g.edges) {
-    note(e.from.port, e.from.node, e.to.node);
-    note(e.to.port, e.to.node, e.from.node);
+    note(e.from.port, e.from, e.to);
+    note(e.to.port, e.to, e.from);
   }
 
-  let moved = 0;
   for (const n of g.nodes.values()) {
     let changed = false;
     for (const p of n.ports) {

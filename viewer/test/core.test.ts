@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildGroups, depthOf, groupDepthView, maxGroupDepth, toSidecar, type Sidecar } from '../src/core/groups.ts';
-import { layoutGraph, layoutWithPortSides } from '../src/core/layout.ts';
+import { dotPoint, layoutGraph, layoutWithPortSides } from '../src/core/layout.ts';
 import { unify } from '../src/core/unified.ts';
-import { buildView, type Level, type ViewState } from '../src/core/view.ts';
+import { buildView, endId, SIZES, type Level, type ViewState } from '../src/core/view.ts';
 import { loadModel } from './helpers.ts';
 
 const base = loadModel('base');
@@ -106,10 +106,14 @@ describe('view', () => {
     const v = buildView(u, tree, state([], infrastructure));
     expect(v.root.children.every(n => n.kind === 'group' && n.collapsed)).toBe(true);
     expect(v.root.children).toHaveLength(tree.root.children.length);
-    // One bundle per pair of groups, however many connections it carries
-    const pairs = new Set(v.edges.map(e => [e.from.node, e.to.node].sort().join('|')));
+    // One line per pair of ends, however many connections it carries. An end is a
+    // group, or one topology port of a subtopology.
+    const pairs = new Set(v.edges.map(e => [endId(e.from), endId(e.to)].sort().join('|')));
     expect(pairs.size).toBe(v.edges.length);
-    const total = v.edges.reduce((n, e) => n + e.connections.length, 0);
+    const plain = v.edges.filter(e => !e.from.tport && !e.to.tport);
+    expect(plain.length).toBeGreaterThan(0);
+    expect(new Set(plain.map(e => [e.from.node, e.to.node].sort().join('|'))).size).toBe(plain.length);
+    const total = new Set(v.edges.flatMap(e => e.connections)).size;
     expect(total).toBeGreaterThan(v.edges.length);
   });
 
@@ -271,7 +275,10 @@ describe('port sides', () => {
     const compressor = v.nodes.get('Kestrel.imageCompressor')!;
     const dpMgr = v.nodes.get('DataProducts.dpMgr')!;
     const a = layout.boxes.get(compressor.id)!, b = layout.boxes.get(dpMgr.id)!;
-    const reply = v.edges.find(e => e.from.port === 'DataProducts.dpMgr::productResponseOut' && e.to.port === 'Kestrel.imageCompressor::productRecvIn')!;
+    // The reply comes in through a topology port of DataProducts: the last part of the
+    // line runs from that port's dot on the group's border to the compressor
+    const reply = v.edges.find(e => e.to.port === 'Kestrel.imageCompressor::productRecvIn')!;
+    expect(reply.from.tport).toBeDefined();
     const route = layout.routes.get(reply.id)!;
     const leftmost = Math.min(a.x, b.x), rightmost = Math.max(a.x + a.w, b.x + b.w);
     // The whole route stays between the two components
@@ -279,8 +286,9 @@ describe('port sides', () => {
     const recv = compressor.ports.find(p => p.name === 'productRecvIn')!;
     expect(recv.edge).toBe(a.x < b.x ? 'right' : 'left');
     // All four connections between the pair are drawn
-    const between = v.edges.filter(e => [e.from.node, e.to.node].sort().join() === [compressor.id, dpMgr.id].sort().join());
-    expect(between).toHaveLength(4);
+    const between = new Set(v.edges.flatMap(e => e.connections).filter(c =>
+      [c.from.instance, c.to.instance].sort().join() === [compressor.id, dpMgr.id].sort().join()));
+    expect(between.size).toBe(4);
   });
 
   it('keeps every port on a row of its own', async () => {
@@ -400,9 +408,12 @@ describe('one component opened to its ports', () => {
   });
 
   it('joins lines that run the same way to the same neighbour, away from every port row', async () => {
+    // Two components of one subtopology: lines between them pass through no topology port
+    const name = 'ComCcsds.spacePacketFramer', neighbour = 'ComCcsds.comQueue';
+    const v = buildView(u, tree, { ...state([], infrastructure), levels: all, ports: new Set([name]) });
     const { layout } = await layoutWithPortSides(v);
     const node = v.nodes.get(name)!, box = layout.boxes.get(name)!;
-    const out = v.edges.filter(e => e.from.node === name && e.to.node === 'DataProducts.dpMgr');
+    const out = v.edges.filter(e => e.from.node === name && e.to.node === neighbour);
     expect(out.length).toBeGreaterThan(1);
     const routes = out.map(e => layout.routes.get(e.id)!);
     // Each starts at its own port, and all share the stretch that reaches the neighbour
@@ -412,9 +423,83 @@ describe('one component opened to its ports', () => {
     const join = routes[0][2].y - box.y;
     for (const p of node.ports) expect(Math.abs(p.y - join)).toBeGreaterThan(4);
     // The line the other way keeps to itself
-    const back = v.edges.filter(e => e.to.node === name && e.from.node === 'DataProducts.dpMgr');
-    expect(back).toHaveLength(1);
-    expect(tail(layout.routes.get(back[0].id)!)).not.toBe(tail(routes[0]));
+    const back = v.edges.filter(e => e.to.node === name && e.from.node === neighbour);
+    expect(back.length).toBeGreaterThan(0);
+    for (const e of back) expect(tail(layout.routes.get(e.id)!)).not.toBe(tail(routes[0]));
     for (const e of v.edges) expect(layout.routes.get(e.id)!.length).toBeGreaterThan(1);
+  });
+});
+
+describe('topology ports', () => {
+  const u = unify(base);
+  const tree = buildGroups(u);
+  const infrastructure = u.layers.filter(l => l.kind !== 'graph').map(l => l.name);
+  const gnc = 'top:Gnc.Subtopology', dot = 'tp:Gnc.Subtopology.attitudeOut';
+
+  it('are rows of dots on a closed subtopology, where its lines end', async () => {
+    const v = buildView(u, tree, state([], infrastructure));
+    const group = v.nodes.get(gnc)!;
+    expect(group.collapsed).toBe(true);
+    expect(group.tports.map(t => t.id)).toContain(dot);
+    // Only subtopologies have them
+    for (const n of v.nodes.values()) if (n.group?.kind !== 'subtopology') expect(n.tports).toHaveLength(0);
+    // Nothing is drawn inside a closed group: every line at the dot leads away from it
+    const lines = v.edges.filter(e => e.from.tport === dot || e.to.tport === dot);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const e of lines) expect(e.from.node === gnc && e.to.node === gnc).toBe(false);
+    for (const e of v.edges) expect(e.from.node === gnc && !e.from.tport && e.to.tport && e.to.node === gnc).toBeFalsy();
+
+    const { layout } = await layoutWithPortSides(v);
+    const box = layout.boxes.get(gnc)!;
+    // Each dot has a row of its own under the title, on the left or right border
+    const rows = new Set<string>();
+    for (const t of group.tports) {
+      const place = layout.dots.get(t.id)!;
+      expect(['left', 'right']).toContain(place.side);
+      expect(place.at).toBeGreaterThan(SIZES.closedHeader);
+      expect(place.at).toBeLessThan(box.h);
+      rows.add(`${place.side}${Math.round(place.at)}`);
+    }
+    expect(rows.size).toBe(group.tports.length);
+    for (const e of v.edges) expect(layout.routes.get(e.id)?.length ?? 0, e.id).toBeGreaterThanOrEqual(2);
+  });
+
+  it('split a connection at a dot on the open subtopology\'s border, where both parts meet', async () => {
+    const closed = buildView(u, tree, state([], infrastructure));
+    const v = buildView(u, tree, state([[gnc, 1]], infrastructure));
+    const group = v.nodes.get(gnc)!;
+    expect(group.tports.map(t => t.id)).toContain(dot);
+    expect(v.tports.get(dot)).toMatchObject({ name: 'attitudeOut', target: 'attitudeEstimator.attitudeOut', direction: 'output' });
+    // One line from the component behind the port to the dot, and lines on from the dot
+    const inner = v.edges.filter(e => e.to.tport === dot), outer = v.edges.filter(e => e.from.tport === dot);
+    expect(inner).toHaveLength(1);
+    expect(inner[0].from.node).toBe('Gnc.attitudeEstimator');
+    expect(outer.length).toBeGreaterThan(0);
+    for (const e of outer) for (const c of e.connections) expect(inner[0].connections).toContain(c);
+    // Nothing is lost: the same connections are drawn as with the group closed, plus those inside it
+    const drawn = new Set(v.edges.flatMap(e => e.connections));
+    for (const c of closed.edges.flatMap(e => e.connections)) expect(drawn.has(c)).toBe(true);
+
+    const { layout } = await layoutWithPortSides(v);
+    const box = layout.boxes.get(gnc)!, place = layout.dots.get(dot)!;
+    expect(place.group).toBe(gnc);
+    const at = dotPoint(place, box);
+    const onBorder = [at.x - box.x, box.x + box.w - at.x, at.y - box.y, box.y + box.h - at.y].some(d => Math.abs(d) < 0.5);
+    expect(onBorder).toBe(true);
+    const near = (p: { x: number; y: number }) => Math.hypot(p.x - at.x, p.y - at.y);
+    const last = layout.routes.get(inner[0].id)!.at(-1)!;
+    expect(near(last)).toBeLessThan(1);
+    for (const e of outer) expect(near(layout.routes.get(e.id)![0])).toBeLessThan(1);
+  });
+
+  it('carry a line through every open subtopology on its way, and to ports', async () => {
+    const levels = [...tree.byId.values()].map(g => [g.id, 2] as [string, Level]);
+    const v = buildView(u, tree, state(levels, infrastructure));
+    const { layout } = await layoutWithPortSides(v);
+    expect(layout.dots.size).toBe(v.tports.size);
+    for (const e of v.edges) expect(layout.routes.get(e.id)?.length ?? 0, e.id).toBeGreaterThanOrEqual(2);
+    // A connection with topology ports at both ends is drawn in three parts
+    const both = v.edges.flatMap(e => e.connections).find(c => c.from.via?.length === 1 && c.to.via?.length === 1)!;
+    expect(v.edges.filter(e => e.connections.includes(both))).toHaveLength(3);
   });
 });

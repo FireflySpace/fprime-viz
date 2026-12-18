@@ -320,6 +320,23 @@ two or more of its ports run the same way to one neighbour that shows no ports, 
 lines leave the ports, meet beside the component and go on as one line. Outputs and
 inputs are never joined into the same line.
 
+### Topology ports
+
+A subtopology can declare ports of its own (`port cycleIn = gncRateGroup.CycleIn`), and
+connections written through them are drawn that way. Each topology port in use is a
+named dot on the border of its subtopology:
+
+- **Closed subtopology:** the dots sit in rows under the title, and each line from
+  outside ends at the dot of the topology port it uses.
+- **Open subtopology:** the dots sit on the frame. The outside line runs to the dot and
+  the inside line runs on from it to the component, so every connection through one
+  topology port meets at its dot.
+
+A dot is placed on the side its outside peers are on. Hover over it for the component
+port behind it, its type and its comment. Selecting a component or a line highlights
+the whole path through the dots. Connections that reach into a subtopology without a
+topology port are drawn as before, and groups that are not subtopologies have no dots.
+
 ### Detail levels
 
 | Level | Boxes | Lines |

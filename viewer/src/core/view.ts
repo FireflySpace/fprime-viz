@@ -44,6 +44,26 @@ export interface VPort {
   outside: number;
 }
 
+/** A port declared on a subtopology, drawn as a dot on the open group's border */
+export interface VTopPort {
+  id: string;
+  /** The group node it sits on */
+  group: string;
+  name: string;
+  topology: string;
+  /** The component port behind it, as "instance.port" */
+  target: string;
+  direction?: 'input' | 'output';
+  /** Side of the group it is kept on. Unset, the layout picks; it then moves a dot
+   *  to the side its outside peers are on. */
+  edge?: 'left' | 'right';
+  /** On a closed group: offset of its row from the top of the box */
+  y?: number;
+  type?: string;
+  annotation?: string;
+  status: Status;
+}
+
 export interface VNode {
   id: string;
   kind: 'group' | 'instance';
@@ -57,6 +77,8 @@ export interface VNode {
   /** Groups only: drawn as a single box */
   collapsed: boolean;
   ports: VPort[];
+  /** Open subtopology groups: their topology ports that lines pass through */
+  tports: VTopPort[];
   status: Status;
   badge: Badge;
   /** Size for leaves; containers are sized by the layout */
@@ -70,6 +92,13 @@ export interface VNode {
 export interface VEnd {
   node: string;
   port?: string;
+  /** A topology port on the border of the open group `node` */
+  tport?: string;
+}
+
+/** What a line's end attaches to: a port, a topology port, or the node itself */
+export function endId(e: VEnd): string {
+  return e.port ?? e.tport ?? e.node;
 }
 
 export interface VEdge {
@@ -88,6 +117,8 @@ export interface VGraph {
   root: VNode;
   nodes: Map<string, VNode>;
   edges: VEdge[];
+  /** Topology ports drawn on group borders, by id */
+  tports: Map<string, VTopPort>;
   /** Node that represents each instance on screen */
   repOf: Map<string, VNode>;
   /** With a custom view: the connections that leave it, by the node drawn for the end inside */
@@ -106,6 +137,8 @@ export const SIZES = {
   portHeader: 46,
   portRow: 18,
   portPad: 10,
+  /** Height of a closed group's title, above the rows of its topology ports */
+  closedHeader: 58,
   /** Space reserved at the top of an open group for its title */
   groupTitle: 34,
 };
@@ -113,6 +146,10 @@ export const SIZES = {
 export function levelOf(state: ViewState, g: Group): Level {
   if (g.kind === 'root') return Math.max(1, state.levels.get(g.id) ?? 1) as Level;
   return state.levels.get(g.id) ?? 0;
+}
+
+function shortInstance(name: string): string {
+  return name.split('.').pop()!;
 }
 
 function portText(p: UPort): string {
@@ -149,6 +186,16 @@ export function arrangePorts(node: VNode, measure: Measure = approxMeasure): voi
   for (const list of [left, right]) {
     list.forEach((p, k) => { p.y = SIZES.portHeader + k * SIZES.portRow + SIZES.portRow / 2; });
   }
+}
+
+/** Sizes a closed group that shows its topology ports: their names in rows under the title */
+export function sizeClosed(n: VNode, measure: Measure = approxMeasure): void {
+  for (const t of n.tports) t.edge ??= t.direction === 'output' ? 'right' : 'left';
+  const left = n.tports.filter(t => t.edge === 'left'), right = n.tports.filter(t => t.edge === 'right');
+  const width = (list: VTopPort[]) => Math.max(0, ...list.map(t => measure(t.name, 10.5) + 14));
+  n.width = Math.max(n.width, width(left) + width(right) + 28);
+  n.height = SIZES.closedHeader + Math.max(left.length, right.length) * SIZES.portRow + 10;
+  for (const list of [left, right]) list.forEach((t, k) => { t.y = SIZES.closedHeader + k * SIZES.portRow + SIZES.portRow / 2; });
 }
 
 export function buildView(u: Unified, tree: GroupTree, state: ViewState, measure: Measure = approxMeasure): VGraph {
@@ -208,7 +255,7 @@ export function buildView(u: Unified, tree: GroupTree, state: ViewState, measure
     const type = shortName(i.component);
     const node: VNode = {
       id: i.name, kind: 'instance', label: i.short, sublabel: type, parent, children: [],
-      instance: i, level, collapsed: false, ports: [], status: i.status, badge: { added: 0, removed: 0, changed: 0 },
+      instance: i, level, collapsed: false, ports: [], tports: [], status: i.status, badge: { added: 0, removed: 0, changed: 0 },
       width: 0, height: SIZES.instanceHeight, depth: parent.depth + 1, outside: 0,
     };
     const titleWidth = Math.max(measure(i.short, 13, true), measure(type, 10.5)) + 40;
@@ -236,7 +283,7 @@ export function buildView(u: Unified, tree: GroupTree, state: ViewState, measure
     const node: VNode = {
       id: g.id, kind: 'group', label: g.label,
       sublabel: `${members.length} component${members.length === 1 ? '' : 's'}`,
-      parent, children: [], group: g, level, collapsed: level === 0, ports: [],
+      parent, children: [], group: g, level, collapsed: level === 0, ports: [], tports: [],
       status: g.status, badge: badgeOf(members),
       width: 0, height: SIZES.groupHeight, depth: parent ? parent.depth + 1 : 0, outside: 0,
     };
@@ -254,7 +301,7 @@ export function buildView(u: Unified, tree: GroupTree, state: ViewState, measure
         const sublabel = `${own.length} component${own.length === 1 ? '' : 's'}`;
         const rest: VNode = {
           id: g.rest.id, kind: 'group', label: g.rest.label, sublabel,
-          parent: node, children: [], group: g.rest, level: 0, collapsed: true, ports: [],
+          parent: node, children: [], group: g.rest, level: 0, collapsed: true, ports: [], tports: [],
           status: 'same', badge: badgeOf(own),
           width: 0,
           height: SIZES.groupHeight, depth: node.depth + 1, outside: 0,
@@ -290,6 +337,29 @@ export function buildView(u: Unified, tree: GroupTree, state: ViewState, measure
   }
 
   // -- Edges
+  // A connection written through topology ports is drawn in parts: to each port's dot
+  // on the border of its open group, and on from there. Parts are shared, so every
+  // connection through one topology port meets at its dot.
+  const declared = new Map<string, { t: string; order: number; p: Unified['topologies'][number]['ports'][number] }>();
+  for (const t of u.topologies) t.ports.forEach((p, order) => declared.set(`${t.name}.${p.name}`, { t: t.name, order, p }));
+  const tports = new Map<string, VTopPort>();
+  const order = new Map<string, number>();
+  const stop = (topology: string, port: string): VEnd | undefined => {
+    const group = nodes.get(`top:${topology}`);
+    if (!group || !group.parent) return undefined;
+    const id = `tp:${topology}.${port}`;
+    if (!tports.has(id)) {
+      const d = declared.get(`${topology}.${port}`);
+      const tp: VTopPort = {
+        id, group: group.id, name: port, topology, target: d ? `${shortInstance(d.p.instance)}.${d.p.port}` : '',
+        direction: d?.p.direction, type: d?.p.type, annotation: d?.p.annotation, status: d?.p.status ?? 'same',
+      };
+      tports.set(id, tp);
+      order.set(id, d?.order ?? 0);
+      group.tports.push(tp);
+    }
+    return { node: group.id, tport: id };
+  };
   const edges = new Map<string, VEdge>();
   for (const c of visibleConnections) {
     const a = repOf.get(c.from.instance), b = repOf.get(c.to.instance);
@@ -297,18 +367,33 @@ export function buildView(u: Unified, tree: GroupTree, state: ViewState, measure
     const from: VEnd = { node: a.id }, to: VEnd = { node: b.id };
     if (a.kind === 'instance' && a.level >= 2) from.port = `${c.from.instance}::${c.from.port}`;
     if (b.kind === 'instance' && b.level >= 2) to.port = `${c.to.instance}::${c.to.port}`;
-    const bundle = !from.port && !to.port;
-    const forward = `${from.port ?? from.node}>${to.port ?? to.node}`;
-    const backward = `${to.node}>${from.node}`;
-    let e = edges.get(forward);
-    let reversed = false;
-    if (!e && bundle && edges.has(backward)) { e = edges.get(backward)!; reversed = true; }
-    if (!e) {
-      e = { id: forward, from, to, connections: [], reverse: 0, status: 'same', added: 0, removed: 0 };
-      edges.set(forward, e);
+    // "via" lists topology ports outermost first: leaving, the innermost comes first
+    const stops: VEnd[] = [from];
+    for (const v of [...c.from.via ?? []].reverse()) { const s = stop(v.topology, v.port); if (s) stops.push(s); }
+    for (const v of c.to.via ?? []) { const s = stop(v.topology, v.port); if (s) stops.push(s); }
+    stops.push(to);
+    // A closed subtopology shows its dots too: the line ends at the dot, with nothing inside
+    if (stops.length > 2 && stops[1].tport && stops[1].node === from.node) stops.shift();
+    if (stops.length > 2 && stops.at(-2)!.tport && stops.at(-2)!.node === to.node) stops.pop();
+    for (let k = 0; k + 1 < stops.length; k++) {
+      const s = stops[k], t = stops[k + 1];
+      const bundle = !s.port && !t.port && !s.tport && !t.tport;
+      const forward = `${endId(s)}>${endId(t)}`;
+      const backward = `${t.node}>${s.node}`;
+      let e = edges.get(forward);
+      let reversed = false;
+      if (!e && bundle && edges.has(backward)) { e = edges.get(backward)!; reversed = true; }
+      if (!e) {
+        e = { id: forward, from: s, to: t, connections: [], reverse: 0, status: 'same', added: 0, removed: 0 };
+        edges.set(forward, e);
+      }
+      e.connections.push(c);
+      if (reversed) e.reverse++;
     }
-    e.connections.push(c);
-    if (reversed) e.reverse++;
+  }
+  for (const n of nodes.values()) {
+    n.tports.sort((x, y) => order.get(x.id)! - order.get(y.id)!);
+    if (n.collapsed && n.tports.length) sizeClosed(n, measure);
   }
   for (const e of edges.values()) {
     const loud = e.connections.filter(c => c.status !== 'same' && !c.quiet);
@@ -326,5 +411,5 @@ export function buildView(u: Unified, tree: GroupTree, state: ViewState, measure
     }
   }
 
-  return { root, nodes, edges: [...edges.values()], repOf, outside };
+  return { root, nodes, edges: [...edges.values()], tports, repOf, outside };
 }
