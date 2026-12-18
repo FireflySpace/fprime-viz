@@ -5,11 +5,12 @@
 #
 # - v<version>: a release for that version, on the tag publish-release.sh put on main,
 #   with the tarball and the VS Code extension. notes.md is its description. Left alone
-#   if it exists already. It is marked as GitHub's latest release.
+#   if it exists already.
 # - latest: one release that is updated every time. Its tag is moved to the release
 #   commit and its files keep the same names, so these links always give the newest:
 #     https://github.com/<owner>/<repo>/releases/download/latest/fprime-viz.tar.gz
 #     https://github.com/<owner>/<repo>/releases/download/latest/fprime-viz.vsix
+#   It carries GitHub's Latest badge, so .../releases/latest also leads to it.
 #
 # Both are built from origin/release as pushed, not from the working tree. Needs gh,
 # logged in with permission to write to the repository.
@@ -49,7 +50,7 @@ if gh release view "v$version" >/dev/null 2>&1; then
   echo "Release v$version exists already; left as it is."
 else
   [ -n "$notes" ] || { printf 'fprime-viz %s, built for FPP %s.\n\nPackaged from the release branch at %s.\n' "$version" "$fpp" "$short" > "$work/notes.md"; notes="$work/notes.md"; }
-  gh release create "v$version" --verify-tag --latest --title "fprime-viz $version (FPP $fpp)" --notes-file "$notes" \
+  gh release create "v$version" --verify-tag --latest=false --title "fprime-viz $version (FPP $fpp)" --notes-file "$notes" \
     "$work/$name.tar.gz" "$work/fprime-viz-vscode-$version-fpp$fpp.vsix" >/dev/null
   echo "Created release v$version."
 fi
@@ -69,10 +70,10 @@ These links always give the newest version:
 For a fixed version, use the v$version release or the \`release\` branch.
 EOF
 if gh release view latest >/dev/null 2>&1; then
-  gh release edit latest --latest=false --title "fprime-viz latest ($version)" --notes-file "$work/latest.md" >/dev/null
+  gh release edit latest --latest --title "fprime-viz latest ($version)" --notes-file "$work/latest.md" >/dev/null
   gh release upload latest --clobber "$work/fprime-viz.tar.gz" "$work/fprime-viz.vsix" >/dev/null
 else
-  gh release create latest --verify-tag --latest=false --title "fprime-viz latest ($version)" --notes-file "$work/latest.md" \
+  gh release create latest --verify-tag --latest --title "fprime-viz latest ($version)" --notes-file "$work/latest.md" \
     "$work/fprime-viz.tar.gz" "$work/fprime-viz.vsix" >/dev/null
 fi
 echo "Release latest now holds $version ($short)."
