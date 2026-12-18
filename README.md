@@ -132,7 +132,9 @@ out.
 
 **From this repository**, to build a release for another FPP version or to work on the
 tool, see [Building](#building).
-A release is published to the `release` branch with `tools/publish-release.sh`.
+A release is published to the `release` branch with `tools/publish-release.sh`, and then
+as GitHub releases (`v<version>`, and `latest`, which always holds the newest) with
+`tools/publish-github-release.sh`.
 
 ## Quick start
 
