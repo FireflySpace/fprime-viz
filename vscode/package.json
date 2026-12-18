@@ -2,7 +2,7 @@
   "name": "fprime-viz",
   "displayName": "F Prime Topology Viewer",
   "description": "Visualize and compare F Prime topologies: logical zoom from groups to ports, and a comparison view against any git revision.",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "publisher": "fprime-viz",
   "license": "Apache-2.0",
   "private": true,
