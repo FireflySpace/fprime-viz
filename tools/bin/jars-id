@@ -1,0 +1,6 @@
+#!/bin/sh
+# Prints an id of the exporter's jars and their FPP version: what a native build of the
+# exporter was made from (see tools/build-native.sh).
+here="$(cd "$(dirname "$0")" && pwd)"
+sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
+{ cat "$here/fpp.jar" "$here/../../exporter/target/fpp-to-model.jar"; cat "$here/fpp.version"; } | sum | cut -c1-64

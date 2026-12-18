@@ -4,7 +4,8 @@
 #   tools/package-vscode.sh     writes release/fprime-viz-vscode-<version>-fpp<fpp version>.vsix
 #
 # The extension carries the whole packaged tool (viewer, command-line tool, jars), so a
-# machine that uses it needs only Java 23 or newer. Needs what tools/package.sh needs.
+# machine that uses it needs nothing else where the package has a native exporter for it,
+# and only Java 23 or newer elsewhere. Needs what tools/package.sh needs.
 set -e
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 PATH="$HOME/.local/node/bin:$PATH"

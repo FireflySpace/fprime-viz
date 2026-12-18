@@ -1,6 +1,10 @@
 #!/bin/sh
 # Exports deployment topologies as JSON models for fprime-viz (see exporter/).
 here="$(cd "$(dirname "$0")" && pwd)"
+# A native build of the exporter for this machine, when there is one, needs no Java
+# (tools/build-native.sh). FPP_TO_MODEL_JVM=1 runs the jar regardless.
+native="$here/native/fpp-to-model-$(uname -s)-$(uname -m)"
+if [ -x "$native" ] && [ -z "$FPP_TO_MODEL_JVM" ]; then exec "$native" "$@"; fi
 java="$("$here/java-for-fpp")" || exit 1
 exec "$java" --sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED -Xss8M \
   -cp "$here/fpp.jar:$here/../../exporter/target/fpp-to-model.jar" fprimeviz.FppToModel "$@"

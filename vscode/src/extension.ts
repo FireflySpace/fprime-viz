@@ -54,6 +54,11 @@ export function activate(context: vscode.ExtensionContext): void {
   for (const name of ['fprime-viz', 'fpp-to-model', 'java-for-fpp']) {
     try { fs.chmodSync(path.join(toolDir, 'bin', name), 0o755); } catch { /* reported when the tool runs */ }
   }
+  // So must the native exporters, where the package has them
+  try {
+    const native = path.join(toolDir, 'lib', 'native');
+    for (const name of fs.readdirSync(native)) fs.chmodSync(path.join(native, name), 0o755);
+  } catch { /* a package without them runs the exporter with Java */ }
   context.subscriptions.push(
     log,
     vscode.commands.registerCommand('fprimeViz.visualize', (uri?: vscode.Uri) => open(uri, false)),

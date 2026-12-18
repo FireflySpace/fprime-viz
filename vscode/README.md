@@ -33,8 +33,9 @@ The project must have been generated (`fprime-util generate`).
 
 ## Needs
 
-Java 23 or newer, to run JPL's FPP compiler (bundled). If it is not on the PATH, set
-`fprimeViz.javaHome` in the settings.
+Nothing else on Linux x86-64 (WSL included) and on Macs with Apple silicon: JPL's FPP
+compiler is bundled as a native program for those. On any other machine it runs on Java
+23 or newer; if that is not on the PATH, set `fprimeViz.javaHome` in the settings.
 
 On Windows, use it in a WSL window: install the extension while connected to WSL.
 

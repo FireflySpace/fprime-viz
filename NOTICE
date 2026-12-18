@@ -8,5 +8,10 @@ Packaged releases (tools/package.sh) include an unmodified build of the FPP comp
 under the Apache License, Version 2.0, and the elkjs layout library
 (https://github.com/kieler/elkjs), licensed under the Eclipse Public License 2.0.
 
+The native exporters in a packaged release (lib/native) are that compiler and this
+tool's exporter compiled with GraalVM Community Edition (https://www.graalvm.org), and
+contain its runtime, licensed under the GNU General Public License, version 2, with the
+Classpath Exception.
+
 The test systems under testbed/ (Kestrel and Heron) are fictional spacecraft written
 for testing this tool. They do not describe any real vehicle or mission.

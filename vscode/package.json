@@ -2,7 +2,7 @@
   "name": "fprime-viz",
   "displayName": "F Prime Topology Viewer",
   "description": "Visualize and compare F Prime topologies: logical zoom from groups to ports, and a comparison view against any git revision.",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "publisher": "fprime-viz",
   "license": "Apache-2.0",
   "private": true,
@@ -95,7 +95,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Folder of a Java installation, version 23 or newer, used to run the FPP compiler. Leave empty to use FPP_JAVA_HOME, JAVA_HOME or the java on the PATH."
+          "description": "Folder of a Java installation, version 23 or newer, used to run the FPP compiler on machines the extension has no native build of it for (it has one for Linux x86-64 and Apple silicon Macs). Leave empty to use FPP_JAVA_HOME, JAVA_HOME or the java on the PATH."
         },
         "fprimeViz.buildPlatform": {
           "type": "string",

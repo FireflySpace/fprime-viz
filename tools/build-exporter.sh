@@ -70,4 +70,6 @@ ln -sf ../../tools/bin/fpp.jar "$repo/exporter/lib/fpp.jar"
 (cd "$repo/exporter" && sbt -batch clean package)
 
 echo "${described#v}" > "$repo/tools/bin/fpp.version"
+# Native builds of the previous exporter no longer match (tools/build-native.sh makes new ones)
+rm -rf "$repo/tools/bin/native"
 echo "Done: exporter built on FPP ${described#v}"
